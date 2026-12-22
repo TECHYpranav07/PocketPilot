@@ -14,11 +14,19 @@ object SecretStore {
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val GROQ_KEY_ALIAS = "pocketpilot_groq_key"
     private const val GEMINI_KEY_ALIAS = "pocketpilot_gemini_key"
+    private const val VISUAL_AUTH_ALIAS = "pocketpilot_visual_auth"
     private const val PREFS_NAME = "pilot_secure"
     private const val KEY_GROQ_CIPHER = "groq_key_cipher"
     private const val KEY_GROQ_IV = "groq_key_iv"
     private const val KEY_GEMINI_CIPHER = "gemini_key_cipher"
     private const val KEY_GEMINI_IV = "gemini_key_iv"
+    private const val KEY_VISUAL_REFRESH_CIPHER = "visual_refresh_cipher"
+    private const val KEY_VISUAL_REFRESH_IV = "visual_refresh_iv"
+    private const val KEY_VISUAL_ACCESS_CIPHER = "visual_access_cipher"
+    private const val KEY_VISUAL_ACCESS_IV = "visual_access_iv"
+    private const val KEY_VISUAL_DEVICE_ID = "visual_device_id"
+    private const val KEY_VISUAL_ACCESS_EXP = "visual_access_exp_ms"
+    private const val KEY_VISUAL_PAIRED_ORIGIN = "visual_paired_origin"
 
     const val DEFAULT_STT_MODEL = "whisper-large-v3-turbo"
     const val DEFAULT_CHAT_MODEL = "openai/gpt-oss-20b"
@@ -128,6 +136,64 @@ object SecretStore {
         securePrefs(context).edit().remove(KEY_GEMINI_CIPHER).remove(KEY_GEMINI_IV).apply()
     }
 
+    data class VisualAuthCredentials(
+        val deviceId: String,
+        val refreshToken: String,
+        val accessToken: String,
+        val accessExpiresAtMs: Long,
+        val pairedOrigin: String,
+    ) {
+        fun isPairedFor(origin: String): Boolean =
+            deviceId.isNotBlank() && refreshToken.isNotBlank() && pairedOrigin == origin
+
+        fun isAccessTokenValid(nowMs: Long = System.currentTimeMillis()): Boolean =
+            accessToken.isNotBlank() && accessExpiresAtMs - nowMs > 60_000L
+    }
+
+    fun saveVisualPairing(
+        context: Context,
+        deviceId: String,
+        refreshToken: String,
+        accessToken: String,
+        accessExpiresAtMs: Long,
+        pairedOrigin: String,
+    ): Result<Unit> {
+        val r1 = saveSecret(context, VISUAL_AUTH_ALIAS, KEY_VISUAL_REFRESH_CIPHER, KEY_VISUAL_REFRESH_IV, refreshToken)
+        if (r1.isFailure) return r1
+        val r2 = saveSecret(context, VISUAL_AUTH_ALIAS, KEY_VISUAL_ACCESS_CIPHER, KEY_VISUAL_ACCESS_IV, accessToken)
+        if (r2.isFailure) return r2
+        securePrefs(context).edit()
+            .putString(KEY_VISUAL_DEVICE_ID, deviceId.trim())
+            .putLong(KEY_VISUAL_ACCESS_EXP, accessExpiresAtMs)
+            .putString(KEY_VISUAL_PAIRED_ORIGIN, pairedOrigin.trim())
+            .apply()
+        return Result.success(Unit)
+    }
+
+    fun loadVisualPairing(context: Context): VisualAuthCredentials? {
+        val prefs = securePrefs(context)
+        val deviceId = prefs.getString(KEY_VISUAL_DEVICE_ID, null).orEmpty()
+        val origin = prefs.getString(KEY_VISUAL_PAIRED_ORIGIN, null).orEmpty()
+        if (deviceId.isBlank() || origin.isBlank()) return null
+        val refresh = loadSecret(context, VISUAL_AUTH_ALIAS, KEY_VISUAL_REFRESH_CIPHER, KEY_VISUAL_REFRESH_IV)
+        if (refresh.isBlank()) return null
+        val access = loadSecret(context, VISUAL_AUTH_ALIAS, KEY_VISUAL_ACCESS_CIPHER, KEY_VISUAL_ACCESS_IV)
+        val exp = prefs.getLong(KEY_VISUAL_ACCESS_EXP, 0L)
+        return VisualAuthCredentials(deviceId, refresh, access, exp, origin)
+    }
+
+    fun clearVisualPairing(context: Context) {
+        securePrefs(context).edit()
+            .remove(KEY_VISUAL_DEVICE_ID)
+            .remove(KEY_VISUAL_ACCESS_EXP)
+            .remove(KEY_VISUAL_PAIRED_ORIGIN)
+            .remove(KEY_VISUAL_REFRESH_CIPHER)
+            .remove(KEY_VISUAL_REFRESH_IV)
+            .remove(KEY_VISUAL_ACCESS_CIPHER)
+            .remove(KEY_VISUAL_ACCESS_IV)
+            .apply()
+    }
+
     fun clearAll(context: Context) {
         securePrefs(context).edit().clear().apply()
         GeminiClient.resetTokenCounters()
@@ -135,6 +201,7 @@ object SecretStore {
             val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
             if (ks.containsAlias(GROQ_KEY_ALIAS)) ks.deleteEntry(GROQ_KEY_ALIAS)
             if (ks.containsAlias(GEMINI_KEY_ALIAS)) ks.deleteEntry(GEMINI_KEY_ALIAS)
+            if (ks.containsAlias(VISUAL_AUTH_ALIAS)) ks.deleteEntry(VISUAL_AUTH_ALIAS)
         }
     }
 

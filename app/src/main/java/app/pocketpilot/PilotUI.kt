@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.*
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 import kotlin.math.*
 
 private val ink = Color(0xff0b0d16)
@@ -554,23 +555,79 @@ private fun Preferences(
     }
 
     Panel {
-        Header("Visual backend · 3.0")
+        Header("Visual backend · 4.0")
+        val uiScope = rememberCoroutineScope()
         var endpoint by remember { mutableStateOf(context.store().getString("visual_endpoint","").orEmpty()) }
         var packages by remember { mutableStateOf(context.store().getString("visual_packages","").orEmpty()) }
+        var pairingCode by remember { mutableStateOf("") }
+        var pairingStatus by remember { mutableStateOf("") }
+        var pairingBusy by remember { mutableStateOf(false) }
         var enabled by remember { mutableStateOf(context.visualConfig() != null) }
-        val valid = VisualConfig(endpoint.trim(),packages.split(',').map { it.trim() }.toSet()).valid()
-        Hint("Only enable a server you trust. It receives your goal, screenshots, visible text and controls of listed apps during visual tasks and verification. Private content can still be visible. Use test apps first.")
-        OutlinedTextField(endpoint,{ endpoint = it },enabled = !enabled,singleLine = true,
-            label = { Text("HTTPS endpoint") },modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(packages,{ packages = it },enabled = !enabled,
+        var pairedCreds by remember { mutableStateOf(SecretStore.loadVisualPairing(context)) }
+        val cfg = VisualConfig(endpoint.trim(), packages.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet())
+        val valid = cfg.valid()
+        val isPairedForEndpoint = pairedCreds?.isPairedFor(cfg.origin()) == true
+        Hint("Pair this device with your trusted HTTPS backend using a single-use 5-minute pairing code. Credentials are encrypted with Android Keystore and refresh tokens rotate automatically.")
+        OutlinedTextField(endpoint,{ endpoint = it },enabled = !enabled && !pairingBusy,singleLine = true,
+            label = { Text("HTTPS endpoint (e.g. https://host/step)") },modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(packages,{ packages = it },enabled = !enabled && !pairingBusy,
             label = { Text("Allowed package names, comma separated") },modifier = Modifier.fillMaxWidth())
         Hint("Example package  com.sec.android.app.popupcalculator")
-        Button(enabled = enabled || valid,onClick = {
+        if (isPairedForEndpoint) {
+            Text(
+                "Paired device: ${pairedCreds?.deviceId?.take(14)}… (short-lived session tokens active)",
+                color = blue,
+                fontSize = 13.sp,
+            )
+            OutlinedButton(
+                enabled = !pairingBusy,
+                onClick = {
+                    pairingBusy = true
+                    uiScope.launch {
+                        VisualAuthClient.revokeDevice(context, endpoint.trim())
+                        pairedCreds = null
+                        context.store().edit().putBoolean("visual_enabled", false).apply()
+                        enabled = false
+                        pairingStatus = "Device unpaired and revoked."
+                        pairingBusy = false
+                    }
+                },
+            ) { Text("Unpair & Revoke") }
+        } else {
+            OutlinedTextField(
+                value = pairingCode,
+                onValueChange = { pairingCode = it.uppercase() },
+                enabled = !pairingBusy && endpoint.trim().startsWith("https://"),
+                singleLine = true,
+                label = { Text("Single-use pairing code (XXXXX-XXXXX)") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedButton(
+                enabled = !pairingBusy && endpoint.trim().startsWith("https://") && pairingCode.trim().length >= 6,
+                onClick = {
+                    pairingBusy = true
+                    pairingStatus = "Pairing…"
+                    uiScope.launch {
+                        val res = VisualAuthClient.pairDevice(context, endpoint.trim(), pairingCode.trim())
+                        pairedCreds = SecretStore.loadVisualPairing(context)
+                        pairingStatus = res.fold(
+                            onSuccess = { pairingCode = ""; "Paired (${it.take(12)}…)" },
+                            onFailure = { it.message ?: "Pairing failed" },
+                        )
+                        pairingBusy = false
+                    }
+                },
+            ) { Text(if (pairingBusy) "Pairing…" else "Pair Device") }
+        }
+        if (pairingStatus.isNotBlank()) {
+            Text(pairingStatus, color = blue, fontSize = 13.sp)
+        }
+        Button(enabled = enabled || (valid && isPairedForEndpoint),onClick = {
             context.store().edit().putString("visual_endpoint",endpoint.trim())
                 .putString("visual_packages",packages.trim()).putBoolean("visual_enabled",!enabled).apply()
             enabled = !enabled
         }) { Text(if (enabled) "Disable visual backend" else "Enable visual backend") }
-        Hint("Uses the custom endpoint instead of Gemini or Groq for agent screen planning. Voice transcription and Scan are separate. Stop ends an active task.")
+        Hint("Uses the paired backend instead of direct Gemini or Groq calls for agent screen planning. Voice transcription and Scan remain separate. Stop cancels an active task.")
     }
     Panel {
         Header("Skydive Control & Permissions")

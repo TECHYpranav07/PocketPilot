@@ -1,0 +1,8 @@
+{
+  "name": "PocketPilot 4.0",
+  "description": "General-purpose Android mobile AI agent with a Node.js/TypeScript Visual Intelligence Backend, Gemini multimodal reasoning, device-paired session authentication, and verified multi-step execution.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

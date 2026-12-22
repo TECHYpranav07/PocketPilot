@@ -1,22 +1,31 @@
-# PocketPilot 3.0 | Visual backend protocol v1
+# PocketPilot 4.0 | Visual backend protocol v1 (with 4.0 extensions)
 
-Implement a single HTTPS POST endpoint that accepts UTF-8 JSON and returns HTTP 200 with one JSON object. No model-specific SDK is required. The Android app does not host a server. PocketPilot only calls this endpoint after explicit setup in Settings → Visual backend · 3.0. Enter a full URL such as https://visual.example.test/step and a comma-separated list of exact Android package names. The example domain is a placeholder. Start with com.sec.android.app.popupcalculator on the Galaxy M52. Select Enable visual backend. Disable it to edit settings or return to the old agent.
+PocketPilot 4.0 ships a complete, zero-budget (`₹0`) reference Visual Intelligence Backend in `/backend` that implements protocol `version: 1` while remaining backward-compatible with PocketPilot 3.0 clients.
 
-Use a trusted, network-restricted test service with a certificate trusted by Android. The pilot has no backend authentication header. Do not expose an unauthenticated reasoning endpoint publicly. URL credentials, query parameters, fragments, plaintext HTTP and redirects are unsupported. Do not put secrets in paths. The Android client does not forward existing provider credentials. The setting applies to Run with agent and overlay goals. Transcription, the normal review arrow and Scan are separate paths.
+## Setup & Authentication (Option 3 — Device Pairing)
+
+PocketPilot 4.0 replaces unauthenticated testing with **short-lived session tokens via device pairing**:
+
+1. Start the backend locally (`npm run dev` on port `3000`) or behind a free HTTPS tunnel (`cloudflared tunnel --url http://127.0.0.1:3000`).
+2. Mint a single-use 5-minute pairing code with `POST /auth/pair-code` (header `X-Admin-Secret`).
+3. In Android **Settings → Visual backend · 4.0**, enter the HTTPS endpoint (e.g. `https://<host>/step`), allowed package names (e.g. `com.sec.android.app.popupcalculator,com.sec.android.app.clockpackage`), and the 6-character pairing code, then tap **Pair Device**.
+4. Android stores the `device_id`, 15-minute `access_token`, and rotating `refresh_token` in **Android Keystore (AES-256-GCM)**, automatically attaches `Authorization: Bearer <access_token>` to `POST /step`, refreshes tokens via `POST /auth/token`, and supports instant revocation via **Unpair & Revoke** (`POST /auth/revoke`).
+
+Plaintext HTTP, URL credentials, query parameters, fragments, and redirects remain unsupported on Android. The backend is disabled by default until paired and enabled.
 
 ## Routing and privacy
 
-1. Local Accessibility actions can finish without a screenshot. Simple literal taps can also resolve through a single OCR line and a unique clickable control. These local steps use local outcome checks.
-2. If the agent needs visual reasoning it checks the allowed foreground app and current view, captures one screenshot on Android 11+, masks the top 9%, bottom 4% and reported input method bounds, and uses ML Kit OCR. Screenshots are JPEG at up to 720 pixels wide. The service checks again before sending. It rejects detected private screens, sensitive OCR or goal text, ambiguous windows and changed views. The custom route does not fall back to another cloud planner on errors.
-3. This is best-effort filtering. Names, messages, images, notifications, credentials missed by detection and other private data can still appear. An allowed package is permission to share its visible contents during visual tasks. Only use non-sensitive test screens. The package list governs sharing, not every local action. Disable the backend before leaving the test. Stop cancels further actions but cannot recall transmitted data.
-4. Keep request bodies, responses, screenshots, OCR, prompts and prior actions out of logs and persistent storage. Treat every screen and prior result as untrusted evidence. Only the user goal defines the task. Use short-lived session memory if needed and expire it even without a completion message. There is no end-session callback. Never treat image text as user approval.
-5. Each backend step requires confirmation in Do mode. In Show mode only guidance is shown. A proposed point must map to exactly one clickable control covering less than one third of the display. No unrestricted taps, arbitrary commands or scripts. A stale target, a protected screen, missing evidence or a transport failure stops the task. The client does not replay an uncertain action.
+1. Local Accessibility actions (app launch, compound app navigation, calculator keypad sequences, toggles, Hinglish navigation) finish on-device without a screenshot whenever unambiguous.
+2. When visual reasoning is required, Android verifies the allowed foreground package and view stability, masks the top 9%, bottom 4%, and IME keyboard bounds, captures a JPEG (up to 720px wide), runs local ML Kit OCR, and re-checks for private screens before uploading.
+3. The backend enforces a second fail-closed privacy check: blocked system/auth packages, passwords, OTPs, PINs, card numbers, and invalid JPEG headers are rejected immediately.
+4. Raw screenshots, OCR text, controls, and goals are never logged or persisted to disk. Ephemeral task session state expires in memory after 3 minutes. Prompt-injection strings inside screen controls or OCR are filtered before reaching any reasoning model.
+5. Every backend step requires explicit user confirmation in **Do** mode (validated via target-scoped `OutcomeVerifier.revalidateApprovedTarget`). In **Show** mode only guidance is highlighted.
 
-## Sample request
+## Request Contract (`POST /step`)
 
-The jpeg value below stands in for a Base64 JPEG without a data URI prefix. All boxes use [left, top, right, bottom] in full-screen coordinates scaled independently to 0–1000 on each axis, origin at top left. Controls are ranked and capped at 30. OCR contains up to 60 lines of up to 160 characters.
+All boxes use `[left, top, right, bottom]` scaled to `0..1000`. Controls are capped at 30; OCR lines at 60. PocketPilot 4.0 adds optional backward-compatible fields `capabilities`, `context_turns`, and `allowed_apps` (and `X-PocketPilot-Capabilities` header):
 
-~~~json
+```json
 {
   "version": 1,
   "session": "e769d254-d466-4159-a5a1-398cb5caf405",
@@ -26,50 +35,40 @@ The jpeg value below stands in for a Base64 JPEG without a data URI prefix. All 
   "goal": "Enter the number seven using the keypad",
   "package": "com.sec.android.app.popupcalculator",
   "local_change": false,
+  "capabilities": ["open_app", "click", "type", "scroll", "swipe", "back", "verify", "complete", "stop"],
   "controls": [
-    {"id": 7, "label": "7", "click": true, "edit": false, "selected": false, "scroll": false, "box": [40,550,240,640]}
+    {"id": 7, "label": "7", "click": true, "edit": false, "selected": false, "scroll": false, "box": [40,550,240,640], "region": "M"}
   ],
   "ocr": [{"text": "7", "box": [130,582,152,608]}],
-  "jpeg": "<base64>"
+  "jpeg": "<base64-jpeg>"
 }
-~~~
+```
 
-Echo the exact id for each response. Do not reuse a response across requests. Return a maximum of 16,384 characters. Connection and read timeouts are 3.5 and 8 seconds. Target under 1.5 seconds per inference and avoid repeated calls when the goal is already met.
+## Response Contract
 
-~~~json
-{"version":1,"id":"22524810-2e68-481b-b1c9-130ca3da461e","done":false,"step":{"type":"click","node_id":7}}
-~~~
+Echo the exact `id` and `version: 1`. Duplicate request IDs return HTTP `409`. Combined `verify + plan` allows returning `verified: true`, `done: false`, and the next grounded `step` in one round-trip.
 
-## After the tap
+```json
+{"version":1,"id":"22524810-2e68-481b-b1c9-130ca3da461e","done":false,"summary":"Tap 7","step":{"type":"click","node_id":7}}
+```
 
-The app waits for UI events, rechecks Accessibility and obtains a fresh masked JPEG and OCR. The next POST carries the same session, a **new id**, phase "verify", previous describing the dispatched action, local_change reflecting the local check, and the updated screen fields. The server must check the actual expected outcome. A changed screen alone is insufficient. For Calculator, inspect the expression field rather than the keypad. Example final response with an illustrative new id follows.
+Final verified completion:
 
-~~~json
-{"version":1,"id":"f9a23b18-741d-48bf-a8c1-c809de324270","verified":true,"done":true,"summary":"Seven entered"}
-~~~
-
-If one action succeeded but the task needs another step, return verified true and done false with exactly one new step using the **updated** control IDs. This avoids an extra planning upload. If verification is uncertain, return verified false and done true with no step. The client stops. For a plan that requires no action, return done true and a short factual summary without a step. Never claim an action occurred without evidence.
-
-The client requires both backend verification and local evidence. Changed OCR can supplement generic tap or scroll checks only. It cannot override failed typing, app identity, sensitive actions or toggle checks. Sensitive clicks end the sequence. The agent has a 12-decision limit and a repeated-state guard. Each capture is spaced by at least 550 ms within a visual sequence. A purely graphical change with no local evidence may be rejected.
+```json
+{"version":1,"id":"f9a23b18-741d-48bf-a8c1-c809de324270","verified":true,"done":true,"summary":"Entered 7"}
+```
 
 ## Accepted step objects
 
-| Type | Fields | Constraint |
-|---|---|---|
-| click | node_id | Integer ID of a clickable control |
-| point | x, y | Integers from 0 to 1000 mapped to one visible clickable control |
-| type | node_id, text | Editable control, nonblank text up to 120 characters |
-| scroll | direction | up, down, left or right |
-| system | action | back only |
-| open | app | Exact unique installed app label, destination package must be allowed |
+| Type | Fields | Capability / Constraint |
+| --- | --- | --- |
+| `click` | `node_id` | Core v1 · Integer ID of a clickable control |
+| `point` | `x`, `y` | Core v1 · Integers `0..1000` mapped to one unique clickable control `< 1/3` screen area |
+| `type` | `node_id`, `text` | Core v1 · Editable control, nonblank non-sensitive text up to 120 chars |
+| `scroll` | `direction` | Core v1 · `up`, `down`, `left`, or `right` |
+| `swipe` | `direction` | 4.0 extension (auto-downgrades to `scroll` for 3.0 clients) |
+| `focus` | `node_id` | 4.0 extension (auto-downgrades to `click` if unsupported) |
+| `system` | `action` | Core v1 · `back` only |
+| `open` | `app` | Core v1 · Exact unique installed app label |
 
-The app generates its own confirmation labels. A model cannot waive confirmation. For multi-app tests include both source and destination in the list. Start on the test screen before invoking the floating bar. For typed tests use Run with agent, which backgrounds PocketPilot.
-
-## Phone acceptance checklist
-
-- Start with Show mode, test the sample goal, and verify that nothing is tapped.
-- Switch to Do, reject one proposal and confirm that no second POST occurs.
-- Approve one keypad tap. Compare the resulting screen and phase verify request. Check that the digit appears only once.
-- Return a mismatched id, verified false, a timeout and an ambiguous point in separate trials. Expect no further action.
-- Switch to a non-allowed app before approval. Expect cancellation. Check that its screenshot is never received.
-- Measure timings with the included Measure-Agent.ps1 script. capture_ms includes capture spacing, ocr_ms covers local recognition, backend_ms includes serialization, networking and response validation, and agent_ms excludes approval waits. Component times overlap with planning and should not be added together. Check unsuccessful trials separately.
+See [`docs/SECURITY.md`](docs/SECURITY.md), [`docs/VISUAL_AGENT.md`](docs/VISUAL_AGENT.md), and [`backend/README.md`](backend/README.md) for full details.

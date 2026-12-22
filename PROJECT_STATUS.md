@@ -1,25 +1,30 @@
-# PocketPilot 3.0.0 | Visual Intelligence Engine
+# PocketPilot 4.0.0 | Zero-Budget Visual Intelligence Agent
 
-Android debug build 30. The new agent can ask a custom HTTPS backend for one screen action and verify the outcome using a fresh frame. Local Accessibility and OCR shortcuts limit uploads. The backend is disabled by default. No server, key or public endpoint is bundled.
+PocketPilot 4.0 upgrades the native Kotlin/Compose Android app with a complete, zero-budget (`₹0`), provider-independent TypeScript/Node.js Visual Intelligence Backend (`/backend`), durable SQLite device-pairing authentication, unified Accessibility + OCR + Visual screen fusion, and targeted fixes for every real-device failure found in `DEVICE_TEST_2.5.md`.
 
-[Backend contract and setup](VISUAL_BACKEND.md) · [2.5 handoff](PROJECT_STATUS_2.5.md) · [Previous phone results](DEVICE_TEST_2.5.md)
+[Backend setup](backend/README.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [Deployment](docs/DEPLOYMENT.md) · [Latency](docs/LATENCY_OPTIMIZATION.md) · [Testing](docs/TESTING.md) · [2.5 handoff](PROJECT_STATUS_2.5.md) · [2.5 device results](DEVICE_TEST_2.5.md)
 
-## Implementation
+## Implemented in 4.0
 
-- VisualProtocol.kt defines screen geometry, request IDs, accepted actions, confirmation requirements, OCR matching and outcome checks.
-- VisualEngine.kt coordinates short-lived frame capture, OCR, app and window checks, HTTPS and timing.
-- PilotService.kt combines local planning with remote steps. The same response can verify an action and suggest the next one. Failed verification stops the task.
-- PilotAccessibilityService.kt captures and masks screenshots. PilotUI.kt contains the opt-in controls under Settings.
-- VisualProtocolTest.kt uses synthetic controls, OCR boxes and mock JSON. Measure-Agent.ps1 summarizes numeric timing events.
+- **Visual Intelligence Backend (`/backend`)**:
+  - Express 5 + TypeScript server running on port `3000` with `GET /health`, `GET /metrics`, `POST /step`, and Option 3 device-pairing auth endpoints (`/auth/bootstrap`, `/auth/pair-code`, `/auth/pair`, `/auth/token`, `/auth/revoke`, `/auth/devices`).
+  - Durable SQLite (`node:sqlite`) storage for paired devices, salted `scrypt`-hashed rotating refresh tokens (with replay auto-revocation), 5-minute single-use pairing codes, and instant token revocation.
+  - Provider-independent reasoning layer: Tier-0 `LocalDeterministicProvider`, self-hosted `OpenAiCompatibleProvider` (Ollama / llama.cpp / vLLM), optional server-side `GeminiInteractionsProvider` (`store: false`, gated by `ALLOW_EXTERNAL_SCREENSHOT_PROVIDER`), and `MockReasoningProvider`.
+  - Unified Accessibility + OCR spatial fusion, prompt-injection sanitization, fail-closed sensitive screen & JPEG validation, loop prevention, replay rejection (`409`), and backward-compatible capability negotiation.
+- **Android Client Upgrades (`/app/src/main/java/app/pocketpilot/`)**:
+  - Fixed `Open Settings` 11s AI fallback by prioritizing exact installed app launches over standalone in-app section heuristics (`SkydivePlanner.kt`, `AppPlaybooks.kt`).
+  - Fixed `Open Clock and navigate to Stopwatch` 23s workflow by adding Samsung + Google Clock playbooks and local selected-tab completion.
+  - Fixed `Calculate 23 + 19` failure via generalizable keypad sequencing (`SkydivePlanner.planLocalKeypad`) and result verification.
+  - Fixed spurious `Tap number 7` approval expiration with target-scoped `OutcomeVerifier.revalidateApprovedTarget` and non-content `approval_check` diagnostic logs.
+  - Added Android Keystore pairing credentials (`SecretStore.kt`), Bearer auto-refresh & revocation client (`VisualEngine.kt`), Settings pairing UI (`PilotUI.kt`), 5-turn conversational meta follow-ups (`GoalSession.kt`), and 10-metric telemetry (`PilotService.kt`, `Measure-Agent.ps1`).
 
-## Limits
+## Verification Status
 
-Use a trusted private backend with non-sensitive test screens. Full screenshots may contain private information despite filtering. App selection limits screen sharing. Voice and Scan have their own settings. No production authentication is included. Visual points require a unique Accessibility control. Views that change during inference can expire. The phone, live screenshot and OCR behavior, transport interoperability and latency are pending. No device installation was attempted for 3.0.
-
-## Checks
-
-91 unit tests passed including 11 VisualProtocol tests. No failures or skipped tests. Android lint reported 0 errors, 87 warnings, 1 hint. APK signature verified against the 2.5.0 update.
+- **Backend TypeScript build, lint & automated suite**: Verified in workspace (`tsc --noEmit` 0 errors, `npm run build` succeeded, `12/12` automated backend & auth tests passing).
+- **Android unit tests & APK build**: Added 7 new 4.0 unit tests in `PocketPilotV4Test.kt` alongside the 91 existing tests. **Not executed in this Linux container** because JDK 17 and Android SDK 36 are not installed here.
+- **Physical Samsung Galaxy M52 benchmarks**: Pending installation of the 4.0 debug APK and execution of `.\Measure-Agent.ps1` on-device.
 
 ## Build
 
-Use JDK 17 and Android SDK 36. From the project directory run the Gradle wrapper with :app:testDebugUnitTest :app:assembleDebug :app:lintDebug. The minimum Android SDK is 28. The automatic screenshot feature requires Android 11 or later.
+- **Backend**: `npm install && npm run lint && npm test && npm run build && npm start` (Node.js 22+).
+- **Android**: JDK 17 + Android SDK 36 → `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.

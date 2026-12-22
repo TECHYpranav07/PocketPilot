@@ -13,6 +13,12 @@ data class VisualConfig(val endpoint: String, val packages: Set<String>) {
             packages.all { it.matches(Regex("""[A-Za-z][\w]*(?:\.[\w]+)+""")) }
     }.getOrDefault(false)
 
+    fun origin(): String = runCatching {
+        val url = URI(endpoint)
+        val portPart = if (url.port > 0) ":${url.port}" else ""
+        "${url.scheme}://${url.host}$portPart"
+    }.getOrDefault("")
+
     fun allows(screen: ScreenSnapshot) = valid() && screen.packageName in packages &&
         screen.packageName !in setOf("app.pocketpilot","com.android.systemui","com.android.permissioncontroller",
             "com.google.android.permissioncontroller") && !screen.hasSensitiveField &&
@@ -29,13 +35,27 @@ data class VisualFrame(val jpeg: String, val lines: List<VisualLine>)
 fun ScreenSnapshot.sameView(other: ScreenSnapshot?) = other != null && !other.hasSensitiveField &&
     packageName == other.packageName && width == other.width && height == other.height && nodes == other.nodes
 
+fun ScreenSnapshot.sameStableView(other: ScreenSnapshot?) = other != null && !other.hasSensitiveField &&
+    packageName == other.packageName && width == other.width && height == other.height &&
+    screenFingerprint() == other.screenFingerprint()
+
 fun acceptsVisualChange(step: SkydiveStep, local: OutcomeVerifier.VerificationResult, textChanged: Boolean): Boolean {
     if (local.changed) return true
     if (!textChanged || step.isSensitive() || local.reason != "Screen unchanged") return false
     return step is SkydiveStep.UiClick || step is SkydiveStep.UiScroll
 }
 
-class VisualProtocol(private val goal: String, private val mode: SkydiveMode) {
+class VisualProtocol(
+    private val goal: String,
+    private val mode: SkydiveMode,
+    private val capabilities: List<String> = DEFAULT_CAPABILITIES,
+) {
+    companion object {
+        val DEFAULT_CAPABILITIES = listOf(
+            "open_app", "click", "type", "scroll", "swipe", "back", "verify", "complete", "stop",
+        )
+    }
+
     private val session = UUID.randomUUID().toString()
     private var pending: String? = null
     private var count = 0
@@ -50,7 +70,14 @@ class VisualProtocol(private val goal: String, private val mode: SkydiveMode) {
         return AgentDecision(false,step.instruction,step,true,"ocr")
     }
 
-    fun request(screen: ScreenSnapshot, frame: VisualFrame, previous: String?, localChange: Boolean): JSONObject {
+    fun request(
+        screen: ScreenSnapshot,
+        frame: VisualFrame,
+        previous: String?,
+        localChange: Boolean,
+        contextTurns: List<GoalSession.TurnRecord> = emptyList(),
+        allowedApps: List<String> = emptyList(),
+    ): JSONObject {
         require(pending == null && ++count <= 13 && !screen.hasSensitiveField)
         require(screen.width > 0 && screen.height > 0)
         require(!privateText(goal) && !privateText(previous.orEmpty()) &&
@@ -65,13 +92,33 @@ class VisualProtocol(private val goal: String, private val mode: SkydiveMode) {
                 .put("edit",n.editable).put("selected",n.selected).put("scroll",n.scrollable)
                 .put("box",coords(RectBox(b.left*1000/screen.width,b.top*1000/screen.height,
                     b.right*1000/screen.width,b.bottom*1000/screen.height)))
+                .apply {
+                    if (n.resourceId.isNotBlank()) put("resource_id", n.resourceId.take(64))
+                    if (n.region in setOf("T", "M", "B")) put("region", n.region)
+                }
         }
         val ocr = frame.lines.take(60).map { JSONObject().put("text",it.text.take(160)).put("box",coords(it.box)) }
-        return JSONObject().put("version",1).put("session",session).put("id",id).put("goal",goal)
+        val payload = JSONObject().put("version",1).put("session",session).put("id",id).put("goal",goal)
             .put("mode",mode.name).put("phase",if (previous == null) "plan" else "verify")
             .put("previous",previous?.take(400)).put("local_change",localChange)
             .put("package",screen.packageName).put("controls",JSONArray(controls)).put("ocr",JSONArray(ocr))
             .put("jpeg",frame.jpeg)
+            .put("capabilities", JSONArray(capabilities))
+        if (contextTurns.isNotEmpty()) {
+            val safeTurns = contextTurns.takeLast(3).filterNot { privateText(it.goal) || privateText(it.outcome) }
+            if (safeTurns.isNotEmpty()) {
+                payload.put(
+                    "context_turns",
+                    JSONArray(safeTurns.map { t ->
+                        JSONObject().put("goal", t.goal.take(200)).put("app", t.app.take(80)).put("outcome", t.outcome.take(200))
+                    }),
+                )
+            }
+        }
+        if (allowedApps.isNotEmpty()) {
+            payload.put("allowed_apps", JSONArray(allowedApps.take(30)))
+        }
+        return payload
     }
 
     fun response(raw: String, screen: ScreenSnapshot, verifying: Boolean): AgentDecision {
@@ -88,7 +135,12 @@ class VisualProtocol(private val goal: String, private val mode: SkydiveMode) {
         require(obj.opt("done") == false)
         val action = obj.getJSONObject("step")
         val type = action.getString("type")
-        require(type in setOf("click","type","point","scroll","system","open"))
+        require(type in setOf("click","type","point","scroll","swipe","system","open"))
+        if (type == "swipe") {
+            val dir = action.getString("direction").trim().lowercase()
+            require(dir in setOf("up","down","left","right"))
+            return AgentDecision(false,"Swipe $dir",SkydiveStep.UiScroll(dir,"Swipe $dir"),true,"visual")
+        }
         if (type == "open") {
             val name = action.getString("app").trim()
             require(name.length in 1..100)

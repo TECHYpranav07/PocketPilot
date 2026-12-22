@@ -47,8 +47,29 @@ object AppPlaybooks {
             "Settings", "Use top Search to jump directly to settings.",
             listOf(
                 setOf("search"), setOf("wifi", "wi-fi", "connections", "network", "internet"),
-                setOf("bluetooth"), setOf("display"), setOf("battery"), setOf("sound"), setOf("apps"),
+                setOf("bluetooth"), setOf("display", "dark mode", "theme"), setOf("battery"), setOf("sound"), setOf("apps"),
             ),
+        ),
+        "com.sec.android.app.clockpackage" to PlaybookEntry(
+            "Clock", "Bottom tabs: Alarm, World Clock, Stopwatch, Timer.",
+            listOf(
+                setOf("alarm", "alarms"),
+                setOf("world clock", "clock", "worldclock"),
+                setOf("stopwatch", "stop watch"),
+                setOf("timer", "timers"),
+            ),
+        ),
+        "com.google.android.deskclock" to PlaybookEntry(
+            "Clock", "Bottom tabs: Alarm, Clock, Timer, Stopwatch.",
+            listOf(
+                setOf("alarm", "alarms"),
+                setOf("clock", "world clock"),
+                setOf("stopwatch", "stop watch"),
+                setOf("timer", "timers"),
+            ),
+        ),
+        "com.sec.android.app.popupcalculator" to PlaybookEntry(
+            "Calculator", "Use keypad buttons for digits and operators; inspect top formula/result display.",
         ),
         "com.android.chrome" to PlaybookEntry("Chrome", "Top address bar for URL/search; menu top right."),
         "com.google.android.apps.maps" to PlaybookEntry("Maps", "Top search bar; bottom Explore/You/Contribute."),
@@ -56,19 +77,22 @@ object AppPlaybooks {
         "com.google.android.gm" to PlaybookEntry("Gmail", "Top Search in mail; bottom Compose button."),
     )
     private val packages = books.entries.associate { it.value.name.lowercase() to it.key } + mapOf(
-        "google maps" to "com.google.android.apps.maps", "google chrome" to "com.android.chrome",
+        "google maps" to "com.google.android.apps.maps",
+        "google chrome" to "com.android.chrome",
+        "clock" to "com.sec.android.app.clockpackage",
+        "calculator" to "com.sec.android.app.popupcalculator",
     )
     private val navigation = Regex(
-        """^(?:open|go to|launch) (${packages.keys.joinToString("|")}) (?:and (?:open|go to|tap|click) )?(.+)$"""
+        """^(?:open|go to|launch) (${packages.keys.joinToString("|")}) (?:and (?:open|go to|navigate to|switch to|tap|click) )?(.+)$"""
     )
-    private val complex = Regex("""\b(?:type|write|message|enter|then|send) |scroll|chat""")
+    private val complex = Regex("""\b(?:type|write|message|enter|then|send|calculate|compute) |scroll|chat""")
     private val noise = Regex("""(?: (?:section|tab|page|screen|please))+$""")
     private val whitespace = Regex("""\s+""")
-    private val standalone = Regex("""^(?:(go back to|back to|return to)|open|go to|switch to) (.+)$""")
+    private val standalone = Regex("""^(?:(go back to|back to|return to)|open|go to|navigate to|switch to) (.+)$""")
     private val generalSections = setOf(
         "reels", "reel", "messages", "message", "dm", "dms", "chats", "chat", "home", "feed", "search",
         "explore", "profile", "shorts", "subscriptions", "library", "updates", "status", "calls",
-        "communities", "notifications", "settings", "create", "post",
+        "communities", "notifications", "settings", "create", "post", "stopwatch", "alarm", "timer",
     )
     private val chatApps = mapOf(
         "whatsapp" to "WhatsApp", "instagram" to "Instagram", "telegram" to "Telegram", "messages" to "Messages",
@@ -85,6 +109,12 @@ object AppPlaybooks {
         val clean = goal.trim().lowercase().replace(whitespace, " ").trimEnd { it in ".,!?;: " }
         val (back, raw) = standalone.matchEntire(clean)?.destructured ?: return null
         val section = raw.replace(noise, "").trimEnd { it in ".,!?;: " }
+        // Prevent "open settings" from hijacking the Android Settings app launch when no in-app Settings control is visible
+        if (section == "settings" && clean.startsWith("open ") &&
+            (screen == null || resolveLocalNavigationTarget("settings", screen) == null)
+        ) {
+            return null
+        }
         val current = books[screen?.packageName]
         fun PlaybookEntry.recognizesSection() = aliases.any { section in it }
         if (section !in generalSections && current?.recognizesSection() != true &&

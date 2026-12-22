@@ -63,7 +63,7 @@ object SkydivePlanner {
         screen: ScreenSnapshot,
     ): SkydivePlan? {
         when (lower) {
-            "scroll down", "swipe down", "page down", "नीचे स्क्रॉल करो" -> {
+            "scroll down", "swipe down", "page down", "नीचे स्क्रॉल करो", "neeche scroll karo", "niche scroll karo" -> {
                 return SkydivePlan(
                     summary = "Scroll down",
                     mode = mode,
@@ -72,7 +72,7 @@ object SkydivePlanner {
                     source = "local",
                 )
             }
-            "scroll up", "swipe up", "page up", "ऊपर स्क्रॉल करो" -> {
+            "scroll up", "swipe up", "page up", "ऊपर स्क्रॉल करो", "upar scroll karo" -> {
                 return SkydivePlan(
                     summary = "Scroll up",
                     mode = mode,
@@ -81,7 +81,7 @@ object SkydivePlanner {
                     source = "local",
                 )
             }
-            "go back", "back", "navigate back", "पीछे जाओ" -> {
+            "go back", "back", "navigate back", "पीछे जाओ", "piche jao", "peeche jao" -> {
                 return SkydivePlan(
                     summary = "Go back",
                     mode = mode,
@@ -90,7 +90,7 @@ object SkydivePlanner {
                     source = "local",
                 )
             }
-            "go home", "home", "home screen", "होम" -> {
+            "go home", "home", "home screen", "होम", "home jao" -> {
                 return SkydivePlan(
                     summary = "Go Home",
                     mode = mode,
@@ -597,6 +597,111 @@ object SkydivePlanner {
         return null
     }
 
+    private val mathGoalRegex = Regex(
+        """(?i)(?:open\s+calculator\s+(?:and\s+)?)?(calculate|compute|solve|type|enter|what(?:'s| is))\s+([0-9.\s]+(?:\s*(?:\+|-|\*|/|×|÷|plus|minus|times|divided by|into)\s*[0-9.\s]+)+)"""
+    )
+    private val keypadAliases = mapOf(
+        "+" to setOf("+", "plus", "add"),
+        "-" to setOf("-", "−", "minus", "subtract"),
+        "*" to setOf("×", "*", "x", "multiply", "times"),
+        "/" to setOf("÷", "/", "divide"),
+        "=" to setOf("=", "equals", "equal"),
+        "." to setOf(".", "point", "dot"),
+    )
+
+    private fun findKeypadNode(screen: ScreenSnapshot, token: String): UiNodeSnapshot? {
+        val aliases = keypadAliases[token] ?: setOf(token)
+        return screen.nodes.singleOrNull { node ->
+            node.clickable && !node.editable && node.bounds.isValid() &&
+                listOf(node.text, node.contentDesc).any { it.trim().lowercase() in aliases }
+        }
+    }
+
+    private fun displayedMathExpression(screen: ScreenSnapshot): String {
+        val display = screen.nodes.firstOrNull { node ->
+            node.editable ||
+                Regex("""(?i)formula|result|display|calc_edt|expression""").containsMatchIn(node.resourceId) ||
+                (node.region == "T" && node.text.isNotBlank() && Regex("""^[0-9+\-×÷*/.=,\s]+$""").matches(node.text.trim()))
+        }
+        return OutcomeVerifier.normalizeMathDisplay(display?.text.orEmpty())
+    }
+
+    internal fun safeEvaluateMath(expr: String): String? {
+        val tokens = Regex("""\d+(?:\.\d+)?|[+\-*/]""").findAll(expr).map { it.value }.toList()
+        if (tokens.joinToString("") != expr || tokens.size < 3 || tokens.size % 2 == 0) return null
+        val nums = mutableListOf<Double>()
+        val ops = mutableListOf<String>()
+        for (i in tokens.indices) {
+            val tok = tokens[i]
+            if (i % 2 == 0) {
+                val n = tok.toDoubleOrNull() ?: return null
+                if (ops.isNotEmpty() && (ops.last() == "*" || ops.last() == "/")) {
+                    val op = ops.removeAt(ops.lastIndex)
+                    val prev = nums.removeAt(nums.lastIndex)
+                    if (op == "/" && n == 0.0) return null
+                    nums += if (op == "*") prev * n else prev / n
+                } else {
+                    nums += n
+                }
+            } else {
+                ops += tok
+            }
+        }
+        var acc = nums.firstOrNull() ?: return null
+        for (i in ops.indices) {
+            val rhs = nums[i + 1]
+            acc = if (ops[i] == "+") acc + rhs else acc - rhs
+        }
+        if (!acc.isFinite()) return null
+        return if (acc % 1.0 == 0.0) acc.toLong().toString() else acc.toString()
+    }
+
+    private fun planLocalKeypad(
+        goal: String,
+        screen: ScreenSnapshot?,
+        mode: SkydiveMode,
+        history: List<AgentStepHistory>,
+    ): AgentDecision? {
+        val match = mathGoalRegex.find(goal.trim()) ?: return null
+        val verb = match.groupValues[1].lowercase()
+        val normalized = OutcomeVerifier.normalizeMathDisplay(match.groupValues[2])
+        if (!Regex("""^\d+(?:\.\d+)?(?:[+\-*/]\d+(?:\.\d+)?)+$""").matches(normalized)) return null
+        val wantsOpenCalc = goal.trim().lowercase().startsWith("open calculator")
+        if (wantsOpenCalc && (screen == null || !screen.isApp("Calculator"))) {
+            if (history.none { it.succeeded && it.actionSummary.contains("Calculator", true) }) {
+                return launchApp("Calculator")
+            }
+            return null
+        }
+        if (screen == null) return null
+        // Confirm a real clickable keypad is visible rather than a plain text editor
+        if (findKeypadNode(screen, "7") == null || findKeypadNode(screen, "+") == null) return null
+
+        val wantsEquals = verb in setOf("calculate", "compute", "solve", "what's", "what is")
+        val current = displayedMathExpression(screen)
+        val expectedResult = safeEvaluateMath(normalized)
+
+        if (wantsEquals && expectedResult != null && current == expectedResult) {
+            return AgentDecision(true, "Result: $expectedResult", null, false, "local")
+        }
+        if (!wantsEquals && current == normalized) {
+            return AgentDecision(true, "Entered $normalized", null, false, "local")
+        }
+
+        val sequence = normalized.map { it.toString() } + if (wantsEquals) listOf("=") else emptyList()
+        if (!normalized.startsWith(current) || current.length >= sequence.size) return null
+        val nextToken = sequence[current.length]
+        val button = findKeypadNode(screen, nextToken) ?: return null
+        val label = button.displayLabel()
+        val hasMore = current.length + 1 < sequence.size || wantsEquals
+        val step = if (mode == SkydiveMode.SHOW) {
+            SkydiveStep.UiHighlight(button.id, label, button.bounds, "Tap $label", screen.packageName, button.resourceId)
+        } else {
+            SkydiveStep.UiClick(button.id, label, button.bounds, "Tap $label", screen.packageName, button.resourceId)
+        }
+        return AgentDecision(false, "Tap $label", step, false, "local", continueAfterLocal = hasMore && mode != SkydiveMode.SHOW)
+    }
+
     suspend fun planNextAgentStep(
         goal: String,
         history: List<AgentStepHistory>,
@@ -620,6 +725,7 @@ object SkydivePlanner {
         val hasImage = !imageBase64Jpeg.isNullOrBlank()
         if (!recover && !needsContext && (context.isBlank() || apiKey.isBlank()) && !hasImage) {
             if (history.isEmpty() && screen != null) Grounding.togglePlan(goal,screen,mode)?.let { return it }
+            planLocalKeypad(goal, screen, mode, history)?.let { return it }
             val navigation = AppPlaybooks.parseCompoundAppNav(goal)
             if (navigation != null) {
                 val (appName, section) = navigation
@@ -635,6 +741,21 @@ object SkydivePlanner {
             }
             val chat = AppPlaybooks.parseLocalChatIntent(goal)
             if (chat != null) planChat(chat, screen, mode, history)?.let { return it }
+
+            // Prioritize exact installed app launches (e.g., "Open Settings") BEFORE standalone in-app section heuristics
+            if (navigation == null && chat == null && history.isEmpty() && isSingleStepLocalCandidate(goal)) {
+                val plan = planLocal(goal, mode, screen, now)
+                if (plan != null && plan.steps.size == 1) {
+                    val step = plan.steps.first()
+                    if (step is SkydiveStep.AppAction && step.action.kind == Kind.APP &&
+                        (installedApps.any { it.equals(step.action.text, true) } ||
+                            (installedApps.isEmpty() && AppPlaybooks.parseStandaloneNav(goal, screen) == null))
+                    ) {
+                        return AgentDecision(false, plan.summary, step, plan.needsConfirmation || step.isSensitive(), "local")
+                    }
+                }
+            }
+
             val standalone = screen?.let { AppPlaybooks.parseStandaloneNav(goal, it) }
             if (standalone != null) {
                 navigate(standalone.section, screen, mode, history,

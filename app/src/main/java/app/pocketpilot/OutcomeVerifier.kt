@@ -50,4 +50,72 @@ object OutcomeVerifier {
         if (after.screenFingerprint() != before.screenFingerprint()) return VerificationResult(true, "Screen changed")
         return VerificationResult(false, "Screen unchanged")
     }
+
+    data class ApprovalCheckResult(val valid: Boolean, val diagnosticCode: String)
+
+    /**
+     * Target-scoped revalidation after user confirmation.
+     * Prevents spurious "Approval expired" failures caused by harmless status-bar clock ticks
+     * or blinking cursors, while strictly rejecting package switches, sensitive fields,
+     * unexpected header/dialog changes, and moved/missing targets.
+     */
+    fun revalidateApprovedTarget(
+        step: SkydiveStep,
+        before: ScreenSnapshot?,
+        after: ScreenSnapshot?,
+    ): ApprovalCheckResult {
+        if (before == null || after == null) return ApprovalCheckResult(false, "snapshot_missing")
+        if (after.hasSensitiveField) return ApprovalCheckResult(false, "sensitive_field")
+        if (after.packageName != before.packageName) return ApprovalCheckResult(false, "package_changed")
+
+        // For sensitive actions, keep strict top-header and editable-field integrity checks
+        val beforeHeaders = before.nodes.filter { it.region == "T" && !it.editable }.map { it.displayLabel().lowercase() }
+        val afterHeaders = after.nodes.filter { it.region == "T" && !it.editable }.map { it.displayLabel().lowercase() }
+        if (step.isSensitive()) {
+            if (beforeHeaders != afterHeaders) return ApprovalCheckResult(false, "sensitive_header_changed")
+            val beforeEdits = before.nodes.filter { it.editable }.map { it.text }
+            val afterEdits = after.nodes.filter { it.editable }.map { it.text }
+            if (beforeEdits != afterEdits) return ApprovalCheckResult(false, "sensitive_draft_changed")
+        } else if (beforeHeaders.isNotEmpty() && afterHeaders.isNotEmpty() &&
+            beforeHeaders.intersect(afterHeaders.toSet()).isEmpty()
+        ) {
+            // Complete replacement of top header indicates an unexpected modal/screen transition
+            return ApprovalCheckResult(false, "header_replaced")
+        }
+
+        fun boundsClose(a: RectBox, b: RectBox): Boolean =
+            kotlin.math.abs(a.centerX - b.centerX) <= 48 && kotlin.math.abs(a.centerY - b.centerY) <= 48
+
+        return when (step) {
+            is SkydiveStep.UiClick -> {
+                val matched = after.nodes.any { node ->
+                    node.clickable &&
+                        boundsClose(node.bounds, step.bounds) &&
+                        ((step.resourceId.isNotBlank() && node.resourceId == step.resourceId) ||
+                            node.displayLabel().equals(step.label, true))
+                }
+                if (matched) ApprovalCheckResult(true, "ok") else ApprovalCheckResult(false, "click_target_changed")
+            }
+            is SkydiveStep.UiType -> {
+                val matched = after.nodes.any { node ->
+                    node.editable &&
+                        boundsClose(node.bounds, step.bounds) &&
+                        ((step.resourceId.isNotBlank() && node.resourceId == step.resourceId) ||
+                            node.displayLabel().equals(step.label, true))
+                }
+                if (matched) ApprovalCheckResult(true, "ok") else ApprovalCheckResult(false, "type_target_changed")
+            }
+            else -> ApprovalCheckResult(true, "ok")
+        }
+    }
+
+    fun normalizeMathDisplay(raw: String): String = raw
+        .lowercase()
+        .replace("plus", "+")
+        .replace("minus", "-")
+        .replace("×", "*")
+        .replace("÷", "/")
+        .replace("−", "-")
+        .replace(",", "")
+        .replace(Regex("""\s+"""), "")
 }

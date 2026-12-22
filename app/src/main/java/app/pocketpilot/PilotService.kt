@@ -363,19 +363,25 @@ class PilotService : Service() {
         }
     }
 
-    private suspend fun runAgentGoal(goal: String, forceVision: Boolean, ended: Long? = null) {
+    private suspend fun runAgentGoal(rawGoal: String, forceVision: Boolean, ended: Long? = null) {
         val session = runtime.beginSession()
         val started = nowMs()
-        val prior = memory.context(goal,started)
+        val goal = memory.resolveMetaFollowUp(rawGoal, started) ?: rawGoal
+        val prior = memory.context(goal, started)
+        val recentTurns = memory.recentTurnsForBackend(started)
         val custom = visualConfig()
         var engine: VisualEngine? = null
         var queued: AgentDecision? = null
-        val imagesAllowed = store().getBoolean("agent_images",false)
+        val imagesAllowed = store().getBoolean("agent_images", false)
         var evidence = ""
         var visionUsed = false
         var approvals = 0L
+        var taskSucceeded = false
         fun finish(text: String, screen: ScreenSnapshot?) {
-            if (screen?.hasSensitiveField != true) memory.remember(goal,screen?.appLabel.orEmpty(),text,nowMs())
+            taskSucceeded = true
+            if (screen?.hasSensitiveField != true) {
+                memory.remember(goal, screen?.appLabel.orEmpty(), text, nowMs(), screen?.packageName.orEmpty())
+            }
             overlay?.setStatus(text)
             if (ttsEnabled()) speaker?.speak(text)
         }
@@ -403,7 +409,11 @@ class PilotService : Service() {
                 if (stepNum > 1) transition(AgentRuntimeState.PLANNING)
                 currentMode = skydiveMode()
                 overlay?.setMode(currentMode)
+                val accStart = nowMs()
                 val screen = nextScreen ?: runCatching { accessibility?.captureSnapshot(goal) }.getOrNull()
+                if (nextScreen == null) {
+                    android.util.Log.d("PocketPilotTiming", "accessibility_ms=" + (nowMs() - accStart))
+                }
                 if (screen?.hasSensitiveField == true) {
                     overlay?.setStatus("Private screen. Finish manually.")
                     return
@@ -454,9 +464,18 @@ class PilotService : Service() {
                             overlay?.setStatus("Screen unavailable or app not allowed")
                             return
                         }
-                        overlay?.setStatus("Visual planning…")
+                        overlay?.setStatus("Observing…")
                         visionUsed = true
-                        val visual = VisualEngine(custom,accessibility,goal,currentMode,locale.startsWith("hi"))
+                        val allowedAppNames = cachedApps.filter { it.component.packageName in custom.packages }.map { it.label }
+                        val visual = VisualEngine(
+                            config = custom,
+                            acc = accessibility,
+                            goal = goal,
+                            mode = currentMode,
+                            hindi = locale.startsWith("hi"),
+                            contextTurns = recentTurns,
+                            allowedApps = allowedAppNames,
+                        )
                         engine = visual
                         visual.decide(screen)
                     }
@@ -476,8 +495,11 @@ class PilotService : Service() {
                     context = prior,
                     observation = listOf(memory.hint(screen,goal),evidence,ocr).filter { it.isNotBlank() }.joinToString("\n"),
                 )
-                android.util.Log.d("PocketPilotTiming","step=$stepNum source=" + decision.source +
-                    " planning_ms=" + (nowMs()-planStarted) + " elapsed_ms=" + (nowMs()-started-approvals))
+                android.util.Log.d(
+                    "PocketPilotTiming",
+                    "step=$stepNum source=" + decision.source + " provider=" + provider.name.lowercase() +
+                        " planning_ms=" + (nowMs() - planStarted) + " elapsed_ms=" + (nowMs() - started - approvals),
+                )
 
                 currentCoroutineContext().ensureActive()
                 if (stepNum == 1 && ended != null) {
@@ -646,28 +668,28 @@ class PilotService : Service() {
                 overlay?.clearHighlight()
                 if (custom != visualConfig() || (backendStep && (screen == null ||
                     accessibility?.canShareWindow(screen.packageName) != true ||
-                    !screen.sameView(accessibility.captureSnapshot(goal))))) {
+                    !screen.sameStableView(accessibility.captureSnapshot(goal))))) {
                     overlay?.setStatus("View changed. Stopped.")
                     return
                 }
-                if (mustConfirm && screen != null && step !is SkydiveStep.AppAction &&
-                    accessibility?.captureSnapshot(goal)?.let { current ->
-                        current.screenFingerprint() == beforeFingerprint &&
-                            current.nodes.filter { it.editable }.map { it.text } == screen.nodes.filter { it.editable }.map { it.text } &&
-                            current.nodes.filter { it.region == "T" }.map { it.displayLabel() } ==
-                            screen.nodes.filter { it.region == "T" }.map { it.displayLabel() }
-                    } != true) {
-                    overlay?.setStatus("Screen changed. Approval expired.")
-                    return
+                if (mustConfirm && screen != null && step !is SkydiveStep.AppAction) {
+                    val recheck = OutcomeVerifier.revalidateApprovedTarget(step, screen, accessibility?.captureSnapshot(goal))
+                    android.util.Log.d("PocketPilotTiming", "approval_check=${recheck.diagnosticCode}")
+                    if (!recheck.valid) {
+                        overlay?.setStatus("Screen changed. Approval expired.")
+                        return
+                    }
                 }
                 if (step is SkydiveStep.AppAction && step.action.kind == Kind.APP && screen != null &&
                     Regex("""(?i)\b(this|that|copy|save|summarize|recipe|from|translate)\b""").containsMatchIn(goal)) {
                     evidence = "Previous screen data only: " + redactSensitiveText(
                         screen.nodes.filterNot { it.editable }.joinToString(" ") { it.text } + " " + ocr,false).take(1200)
                 }
+                val execStart = nowMs()
                 val (ok, message) = executeStep(step, accessibility,backendStep)
+                android.util.Log.d("PocketPilotTiming", "action_execution_ms=" + (nowMs() - execStart))
                 currentCoroutineContext().ensureActive()
-                overlay?.setStatus(if (ok) "Checking…" else message)
+                overlay?.setStatus(if (ok) "Verifying…" else message)
                 val canRetry = recoveryRetries < 1 && (custom != null || apiKey.isNotBlank()) && !mustConfirm && !step.isSensitive() &&
                     (step is SkydiveStep.UiClick || step is SkydiveStep.UiType)
                 if (!ok && !canRetry) {
@@ -683,6 +705,7 @@ class PilotService : Service() {
                 }
 
                 transition(AgentRuntimeState.VERIFYING)
+                val verifyStart = nowMs()
                 if (accessibility != null) {
                     accessibility.waitForTransition(if (step is SkydiveStep.AppAction) 900L else 600L)
                 } else {
@@ -695,6 +718,7 @@ class PilotService : Service() {
                     afterScreen = accessibility.captureSnapshot(goal)
                     verification = OutcomeVerifier.verify(step,screen,afterScreen)
                 }
+                android.util.Log.d("PocketPilotTiming", "verification_ms=" + (nowMs() - verifyStart))
                 nextScreen = afterScreen
                 var succeeded = ok && verification.changed
                 if (backendStep && ok) {
@@ -753,8 +777,12 @@ class PilotService : Service() {
         } catch (e: Exception) {
             overlay?.setStatus(e.message ?: "Agent stopped due to an error.")
         } finally {
-            android.util.Log.d("PocketPilotTiming","agent_ms=" + (nowMs()-started-approvals) +
-                " steps=" + history.size + " retries=$recoveryRetries vision=$visionUsed")
+            val totalMs = nowMs() - started - approvals
+            android.util.Log.d(
+                "PocketPilotTiming",
+                "agent_ms=$totalMs total_task_ms=$totalMs succeeded=$taskSucceeded" +
+                    " steps=" + history.size + " retries=$recoveryRetries vision=$visionUsed",
+            )
             // A cancelled goal may finish after stopAll or a replacement goal.
             if (runtime.sessionId == session && currentCoroutineContext().isActive) {
                 awaitingConfirm = false

@@ -11,6 +11,7 @@
 # Local settings, private signing material and device traces
 .env
 .env.*
+!.env.example
 *.pem
 *.p12
 *.key
@@ -22,3 +23,12 @@ signing.properties
 captures/
 .externalNativeBuild/
 .cxx/
+node_modules/
+backend/node_modules/
+backend/dist/
+backend/data/
+*.sqlite
+*.sqlite-*
+.aistudio/
+pocketpilot-v4.patch
+
