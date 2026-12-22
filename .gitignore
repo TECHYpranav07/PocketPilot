@@ -1,0 +1,24 @@
+/.gradle/
+/.kotlin/
+/.idea/
+**/build/
+/local.properties
+*.iml
+*.apk
+*.jks
+*.keystore
+
+# Local settings, private signing material and device traces
+.env
+.env.*
+*.pem
+*.p12
+*.key
+*.log
+*.aab
+*.apks
+keystore.properties
+signing.properties
+captures/
+.externalNativeBuild/
+.cxx/

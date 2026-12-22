@@ -1,0 +1,5 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="speak" android:shortcutShortLabel="@string/speak" android:icon="@drawable/pilot">
+        <intent android:action="app.pocketpilot.SPEAK" android:targetPackage="app.pocketpilot" android:targetClass="app.pocketpilot.MainActivity"/>
+    </shortcut>
+</shortcuts>
