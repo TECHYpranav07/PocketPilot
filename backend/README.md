@@ -1,10 +1,10 @@
-# PocketPilot 4.0 Visual Intelligence Backend
+# PocketPilot 4.1 Visual Intelligence Backend
 
 A zero-budget (₹0), provider-independent, TypeScript/Node.js backend implementing the PocketPilot Visual Agent protocol (`VISUAL_BACKEND.md` v1 + 4.0 capability negotiation), durable SQLite device-pairing authentication, unified Accessibility + OCR + Visual screen fusion, and privacy-first fail-closed safety controls.
 
 ## Requirements
 
-- **Node.js 22+** (uses built-in `node:sqlite` for durable pairing storage with zero native compilation dependencies)
+- **Node.js 22.13+** (uses built-in `node:sqlite` for durable pairing storage with zero native compilation dependencies)
 - Optional local AI inference: **Ollama** (`qwen2.5:3b`, `qwen2.5vl:7b`), llama.cpp, vLLM, or any OpenAI-compatible server
 - Optional external AI provider: `GEMINI_API_KEY` (server-side only; disabled for screenshots unless `ALLOW_EXTERNAL_SCREENSHOT_PROVIDER=true`)
 
@@ -13,12 +13,13 @@ A zero-budget (₹0), provider-independent, TypeScript/Node.js backend implement
 From the repository root:
 
 ```bash
-npm install
-cp backend/.env.example backend/.env
-npm run dev
+cd backend
+npm ci
+npm run build
+npm run start:local
 ```
 
-The server listens on `http://0.0.0.0:3000` (configurable via `PORT`).
+The server listens on `http://127.0.0.1:3000` (configurable via `PORT`).
 
 Verify health:
 
@@ -36,15 +37,15 @@ npm run build
 
 ## Environment Variables
 
-See `backend/.env.example` for the full list. Key variables:
+Pass configuration via process environment variables.
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP listen port |
-| `AUTH_DB_PATH` | `./backend/data/auth.sqlite` | Durable SQLite path for paired devices, hashed refresh tokens, and revocations |
-| `AUTH_SIGNING_SECRET` | Auto-generated in dev; **required in production** | HMAC-SHA256 signing key for 15-minute access tokens |
-| `ADMIN_BOOTSTRAP_SECRET` | _(empty)_ | Operator secret required to mint 5-minute single-use pairing codes (`X-Admin-Secret`) |
-| `PRIMARY_PROVIDER` | `local` | `local`, `openai_compat`, `gemini`, or `mock` |
+| `AUTH_DB_PATH` | `./backend/data/pocketpilot-auth.sqlite` | Durable SQLite path for paired devices, hashed refresh tokens, and revocations |
+| `TOKEN_SIGNING_SECRET` | Auto-generated in dev; **required in production** | HMAC-SHA256 signing key for 15-minute access tokens |
+| `PAIRING_ADMIN_SECRET` | _(empty)_ | Operator secret required to mint 5-minute single-use pairing codes (`X-Admin-Secret`) |
+| `REASONING_PROVIDER` | `auto` | `local`, `openai_compatible`, `gemini`, or `mock` |
 | `OPENAI_COMPAT_BASE_URL` | `http://127.0.0.1:11434/v1` | Local Ollama / llama.cpp / vLLM / LM Studio endpoint |
 | `OPENAI_COMPAT_FAST_MODEL` | `qwen2.5:3b` | Fast text/structured reasoning model |
 | `OPENAI_COMPAT_VISION_MODEL` | `qwen2.5vl:7b` | Local multimodal vision model |
@@ -56,17 +57,17 @@ See `backend/.env.example` for the full list. Key variables:
 1. **Generate a 5-minute single-use pairing code** (as backend operator):
    ```bash
    curl -s -X POST http://127.0.0.1:3000/auth/pair-code \
-     -H "X-Admin-Secret: $ADMIN_BOOTSTRAP_SECRET" \
+     -H "X-Admin-Secret: $PAIRING_ADMIN_SECRET" \
      -H "Content-Type: application/json" \
-     -d '{"label":"Galaxy M52"}'
+     -d '{"device_label":"Galaxy M52"}'
    ```
-   Or, on a brand-new server with no `ADMIN_BOOTSTRAP_SECRET`, call `POST /auth/bootstrap` once to mint the initial admin secret.
+   For development only, on a brand-new server with no `PAIRING_ADMIN_SECRET`, call `POST /auth/bootstrap` once to mint the initial admin secret.
 
-2. **Pair the Android device** (in PocketPilot Settings → *Visual backend · 4.0* → enter endpoint + 6-character pairing code → tap **Pair Device**):
+2. **Pair the Android device** (in PocketPilot Settings → *Visual backend · 4.0* → enter endpoint + XXXXX-XXXXX pairing code → tap **Pair Device**):
    ```bash
    curl -s -X POST http://127.0.0.1:3000/auth/pair \
      -H "Content-Type: application/json" \
-     -d '{"code":"A2B3C4","device_name":"Galaxy M52"}'
+     -d '{"pairing_code":"XXXXX-XXXXX","device_name":"Galaxy M52"}'
    ```
    Returns `device_id`, 15-minute `access_token`, and rotating `refresh_token` (stored in Android Keystore AES-256-GCM).
 
@@ -81,22 +82,11 @@ See `backend/.env.example` for the full list. Key variables:
 ```bash
 ollama pull qwen2.5:3b
 ollama pull qwen2.5vl:7b
-PRIMARY_PROVIDER=openai_compat \
+REASONING_PROVIDER=openai_compatible \
 OPENAI_COMPAT_BASE_URL=http://127.0.0.1:11434/v1 \
 OPENAI_COMPAT_FAST_MODEL=qwen2.5:3b \
 OPENAI_COMPAT_VISION_MODEL=qwen2.5vl:7b \
 npm run dev
 ```
 
-## Docker
-
-```bash
-docker build -f backend/Dockerfile -t pocketpilot-backend:4.0 .
-docker run -p 3000:3000 \
-  -e NODE_ENV=production \
-  -e AUTH_SIGNING_SECRET="$(openssl rand -hex 32)" \
-  -e ADMIN_BOOTSTRAP_SECRET="$(openssl rand -hex 24)" \
-  -v pocketpilot_auth:/data \
-  -e AUTH_DB_PATH=/data/auth.sqlite \
-  pocketpilot-backend:4.0
-```
+See [deployment](../docs/DEPLOYMENT.md) for production setup.

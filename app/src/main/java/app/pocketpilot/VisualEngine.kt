@@ -112,27 +112,32 @@ object VisualAuthClient {
         val newRefresh = json.getString("refresh_token")
         val expiresInSec = json.optLong("expires_in", 900L)
         val expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000L
-        SecretStore.saveVisualPairing(context, creds.deviceId, newRefresh, newAccess, expiresAtMs, origin)
+        SecretStore.saveVisualPairing(context, creds.deviceId, newRefresh, newAccess, expiresAtMs, origin).getOrThrow()
         return newAccess
     }
 
     suspend fun revokeDevice(context: Context, endpoint: String): Result<Unit> = runCatching {
-        val creds = SecretStore.loadVisualPairing(context)
-        if (creds != null && endpoint.startsWith("https://")) {
+        try {
+            val creds = requireNotNull(SecretStore.loadVisualPairing(context))
             val origin = originFromEndpoint(endpoint)
-            val token = creds.accessToken.takeIf { it.isNotBlank() }
-            runCatching {
-                postHttpsJson("$origin/auth/revoke", JSONObject().put("device_id", creds.deviceId).toString(), token)
-            }
+            require(creds.isPairedFor(origin))
+            val token = requireVisualToken(ensureAccessToken(context, VisualConfig(endpoint, emptySet())))
+            val (status, raw) = postHttpsJson("$origin/auth/revoke",
+                JSONObject().put("device_id", creds.deviceId).toString(), token)
+            check(status == 200 && JSONObject(raw).opt("revoked") == true)
+        } finally {
+            SecretStore.clearVisualPairing(context)
         }
-        SecretStore.clearVisualPairing(context)
     }
 }
+
+internal fun requireVisualToken(value: String?): String =
+    requireNotNull(value?.takeIf { it.isNotBlank() }) { "Visual pairing required" }
 
 private suspend fun postFrame(
     config: VisualConfig,
     body: String,
-    bearerToken: String?,
+    bearerToken: String,
     capabilitiesHeader: String,
 ): Pair<Int, String> = withContext(Dispatchers.IO) {
     val conn = URL(config.endpoint).openConnection() as HttpsURLConnection
@@ -144,9 +149,7 @@ private suspend fun postFrame(
         conn.setRequestProperty("Cache-Control", "no-store")
         conn.setRequestProperty("Connection", "keep-alive")
         conn.setRequestProperty("X-PocketPilot-Capabilities", capabilitiesHeader)
-        if (!bearerToken.isNullOrBlank()) {
-            conn.setRequestProperty("Authorization", "Bearer $bearerToken")
-        }
+        conn.setRequestProperty("Authorization", "Bearer " + requireVisualToken(bearerToken))
         conn.connectTimeout = 3500
         conn.readTimeout = 8000
         conn.doOutput = true
@@ -222,7 +225,8 @@ class VisualEngine(
                 allowedApps = allowedApps,
             ).toString()
 
-            val token = VisualAuthClient.ensureAccessToken(acc, config, forceRefresh = false)
+            val token = requireVisualToken(VisualAuthClient.ensureAccessToken(acc, config, forceRefresh = false))
+            validate(screen)
             val netStart = now()
             var (statusCode, raw) = withTimeoutOrNull(12000) {
                 postFrame(config, payload, token, capabilitiesHeader)
@@ -232,6 +236,7 @@ class VisualEngine(
             if (statusCode == 401) {
                 val refreshed = VisualAuthClient.ensureAccessToken(acc, config, forceRefresh = true)
                 if (!refreshed.isNullOrBlank()) {
+                    validate(screen)
                     val retried = withTimeoutOrNull(12000) {
                         postFrame(config, payload, refreshed, capabilitiesHeader)
                     } ?: error("Backend timeout")

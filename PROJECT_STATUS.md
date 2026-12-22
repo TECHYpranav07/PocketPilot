@@ -1,3 +1,9 @@
+# PocketPilot 4.1.0 stabilization
+
+Local verification passed for 101 Android tests, debug APK assembly, 13 backend tests, TypeScript compilation and loopback health. Lint reported 0 errors, 90 warnings and 1 hint. The APK signing certificate matches the 2.5.0 update. Phone testing, HTTPS pairing and model inference remain pending.
+
+See [deployment](docs/DEPLOYMENT.md). The 4.0 record below is historical.
+
 # PocketPilot 4.0.0 | Zero-Budget Visual Intelligence Agent
 
 PocketPilot 4.0 upgrades the native Kotlin/Compose Android app with a complete, zero-budget (`₹0`), provider-independent TypeScript/Node.js Visual Intelligence Backend (`/backend`), durable SQLite device-pairing authentication, unified Accessibility + OCR + Visual screen fusion, and targeted fixes for every real-device failure found in `DEVICE_TEST_2.5.md`.

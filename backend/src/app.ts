@@ -175,7 +175,7 @@ export function createBackendApp(deps: AppDependencies): CreatedBackend {
     const providerStatus = router.describeStatus();
     const adminConfigured = config.pairingAdminSecret.length > 0 || authStore.hasClaimedAdminSecret();
     res.status(200).json({
-      service: "PocketPilot 4.0 Visual Intelligence Backend",
+      service: "PocketPilot 4.1 Visual Intelligence Backend",
       protocol_version: 1,
       capabilities: EXTENDED_CAPABILITIES,
       status: authStore.isHealthy() ? "ok" : "degraded",
@@ -202,7 +202,7 @@ export function createBackendApp(deps: AppDependencies): CreatedBackend {
     const dbOk = authStore.isHealthy();
     res.status(dbOk ? 200 : 503).json({
       status: dbOk ? "ok" : "unhealthy",
-      version: "4.0.0",
+      version: "4.1.0",
       protocol_version: 1,
       auth_store: dbOk ? "sqlite-ready" : "error",
       active_sessions: sessionStore.activeSessionCount(),
@@ -216,6 +216,10 @@ export function createBackendApp(deps: AppDependencies): CreatedBackend {
 
   // One-time bootstrap ONLY when PAIRING_ADMIN_SECRET env var is unset and not yet claimed
   app.post("/auth/bootstrap", (req, res) => {
+    if (config.nodeEnv === "production") {
+      res.status(403).json({ error: "Configure the admin secret before deployment" });
+      return;
+    }
     const ipLimit = authLimiter.check(`bootstrap:${getClientIp(req)}`);
     if (!ipLimit.allowed) {
       res.setHeader("Retry-After", String(ipLimit.retryAfterSeconds));
@@ -400,7 +404,7 @@ export function createBackendApp(deps: AppDependencies): CreatedBackend {
       res.status(200).json({
         version: 1,
         id: stepReq.id,
-        done: true,
+        done: true, succeeded: false,
         ...(stepReq.phase === "verify" ? { verified: false } : {}),
         summary: privacy.reason ?? "Sensitive screen blocked",
       });
@@ -419,7 +423,7 @@ export function createBackendApp(deps: AppDependencies): CreatedBackend {
     const unified = buildUnifiedScreen(stepReq);
 
     // Safe short-lived cache for identical unchanged planning requests (never caches verify turns)
-    const cacheKey = `${deviceId}::${stepReq.mode}::${hashOpaque(stepReq.goal)}::${screenDigest}`;
+    const cacheKey = `${deviceId}::${stepReq.mode}::${hashOpaque(JSON.stringify([stepReq.session, stepReq.goal, stepReq.context_turns, stepReq.allowed_apps, [...capabilities].sort()]))}::${screenDigest}`;
     if (stepReq.phase === "plan") {
       const cached = sessionStore.getCachedPlan(cacheKey);
       if (cached) {
@@ -472,13 +476,13 @@ export function createBackendApp(deps: AppDependencies): CreatedBackend {
       );
 
       // Enforce 16,384 character wire limit from VISUAL_BACKEND.md
-      let payload = result.response;
+      let payload: typeof result.response = { ...result.response, succeeded: result.succeeded };
       let serialized = JSON.stringify(payload);
       if (Buffer.byteLength(serialized, "utf8") > MAX_RESPONSE_BYTES) {
         payload = {
           version: 1,
           id: stepReq.id,
-          done: true,
+          done: true, succeeded: false,
           ...(stepReq.phase === "verify" ? { verified: false } : {}),
           summary: (payload.summary ?? "Response truncated").slice(0, 120),
         };
@@ -493,7 +497,7 @@ export function createBackendApp(deps: AppDependencies): CreatedBackend {
       const totalMs = Math.round(performance.now() - reqStart);
       metrics.record("model_inference_ms", result.inferenceMs);
       metrics.record("backend_total_ms", totalMs);
-      metrics.recordOutcome(result.succeeded);
+      metrics.recordOutcome(payload.succeeded === true);
 
       res.status(200).type("application/json").send(serialized);
     } catch (err) {
@@ -503,7 +507,7 @@ export function createBackendApp(deps: AppDependencies): CreatedBackend {
           res.status(408).json({
             version: 1,
             id: stepReq.id,
-            done: true,
+            done: true, succeeded: false,
             ...(stepReq.phase === "verify" ? { verified: false } : {}),
             summary: "Reasoning timed out or cancelled",
           });
@@ -517,7 +521,7 @@ export function createBackendApp(deps: AppDependencies): CreatedBackend {
         res.status(httpCode).json({
           version: 1,
           id: stepReq.id,
-          done: true,
+          done: true, succeeded: false,
           ...(stepReq.phase === "verify" ? { verified: false } : {}),
           summary: status === 429 ? "Reasoning provider rate limit reached" : "Reasoning provider unavailable",
         });

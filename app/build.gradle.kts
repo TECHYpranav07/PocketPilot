@@ -12,8 +12,8 @@ android {
         applicationId = "app.pocketpilot"
         minSdk = 28
         targetSdk = 36
-        versionCode = 40
-        versionName = "4.0.0"
+        versionCode = 41
+        versionName = "4.1.0"
     }
 
     buildFeatures {

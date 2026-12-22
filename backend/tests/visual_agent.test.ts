@@ -45,6 +45,7 @@ function makeBaseRequest(overrides: Partial<StepRequest> = {}): StepRequest {
 
 async function createTestHarness(opts?: {
   mockProvider?: MockReasoningProvider;
+  localOnly?: boolean;
   rateLimitMax?: number;
   sessionTtlMs?: number;
   providerTimeoutMs?: number;
@@ -53,6 +54,7 @@ async function createTestHarness(opts?: {
   const mock = opts?.mockProvider ?? new MockReasoningProvider();
   const config = loadConfig({
     NODE_ENV: "test",
+    REASONING_PROVIDER: opts?.localOnly ? "local" : "mock",
     AUTH_DB_PATH: ":memory:",
     PAIRING_ADMIN_SECRET: adminSecret,
     TOKEN_SIGNING_SECRET: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
@@ -61,7 +63,7 @@ async function createTestHarness(opts?: {
     PROVIDER_TIMEOUT_MS: String(opts?.providerTimeoutMs ?? 3000),
     MAX_PROVIDER_RETRIES: "1",
   });
-  const backend: CreatedBackend = createBackendApp({ config, customProvider: mock });
+  const backend: CreatedBackend = createBackendApp(opts?.localOnly ? { config } : { config, customProvider: mock });
   const server = http.createServer(backend.app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const addr = server.address();
@@ -131,6 +133,7 @@ describe("PocketPilot 4.0 Visual Intelligence Backend & Protocol Suite", () => {
       const body2 = (await res2.json()) as { id: string; verified?: boolean; done: boolean; summary?: string };
       assert.equal(body2.id, verifyReq.id);
       assert.equal(body2.verified, true);
+      assert.equal(Reflect.get(body2,"succeeded"), true);
       assert.equal(body2.done, true);
       assert.match(body2.summary ?? "", /7/);
     } finally {
@@ -203,6 +206,7 @@ describe("PocketPilot 4.0 Visual Intelligence Backend & Protocol Suite", () => {
       const body1 = (await res1.json()) as { done: boolean; step?: unknown; summary?: string };
       assert.equal(body1.done, true);
       assert.equal(body1.step, undefined);
+      assert.equal(Reflect.get(body1,"succeeded"), false);
       assert.match(body1.summary ?? "", /Sensitive/i);
 
       const sysReq = makeBaseRequest({ package: "com.android.systemui" });
@@ -245,6 +249,7 @@ describe("PocketPilot 4.0 Visual Intelligence Backend & Protocol Suite", () => {
       const body = (await res.json()) as { done: boolean; step?: unknown; summary?: string };
       assert.equal(body.done, true);
       assert.equal(body.step, undefined);
+      assert.equal(Reflect.get(body,"succeeded"), false);
       assert.match(body.summary ?? "", /Blocked unsafe or invalid step/i);
     } finally {
       await h.close();
@@ -492,4 +497,23 @@ describe("PocketPilot 4.0 Visual Intelligence Backend & Protocol Suite", () => {
       await h.close();
     }
   });
+});
+
+it("runs authenticated local planning without a model and reports unsupported tasks", async () => {
+  const h = await createTestHarness({ localOnly: true });
+  try {
+    const denied = await h.postStep(makeBaseRequest(), { Authorization: "" });
+    assert.equal(denied.status, 401);
+    const plan = await h.postStep(makeBaseRequest());
+    assert.equal(plan.status, 200);
+    const result = await plan.json() as { step: unknown; succeeded: boolean };
+    assert.deepEqual(result.step, { type: "click", node_id: 7 });
+    assert.equal(result.succeeded, true);
+    const complex = await h.postStep(makeBaseRequest({ goal: "Explain this image" }));
+    const blocked = await complex.json() as { done: boolean; succeeded: boolean };
+    assert.equal(blocked.done, true);
+    assert.equal(blocked.succeeded, false);
+  } finally {
+    await h.close();
+  }
 });
