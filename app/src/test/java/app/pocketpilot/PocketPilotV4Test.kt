@@ -37,7 +37,7 @@ class PocketPilotV4Test {
         packageName = "com.sec.android.app.popupcalculator",
         appLabel = "Calculator",
         width = 1080,
-        height = 2400,
+        height = 2400, capturedAtMs = 0L,
         nodes = listOf(
             node(1, displayText, resId = "calc_edt_formula", clickable = false, editable = true, region = "T", box = RectBox(40, 200, 1040, 420)),
             node(2, "1", resId = "calc_keypad_btn_01", box = RectBox(40, 1400, 260, 1580)),
@@ -54,7 +54,7 @@ class PocketPilotV4Test {
         packageName = "com.sec.android.app.clockpackage",
         appLabel = "Clock",
         width = 1080,
-        height = 2400,
+        height = 2400, capturedAtMs = 0L,
         nodes = listOf(
             node(1, "Clock", clickable = false, region = "T", box = RectBox(40, 80, 300, 160)),
             node(2, "Alarm", selected = !stopwatchSelected, region = "B", box = RectBox(20, 2200, 260, 2360)),
@@ -70,7 +70,7 @@ class PocketPilotV4Test {
             packageName = "com.sec.android.app.launcher",
             appLabel = "One UI Home",
             width = 1080,
-            height = 2400,
+            height = 2400, capturedAtMs = 0L,
             nodes = listOf(
                 node(1, "Settings", region = "M", box = RectBox(100, 500, 300, 700)),
             ),
@@ -95,7 +95,7 @@ class PocketPilotV4Test {
 
     @Test
     fun openClockAndNavigateToStopwatchResolvesLocallyWithoutAi() = runBlocking {
-        val home = ScreenSnapshot("com.sec.android.app.launcher", "Home", 1080, 2400, emptyList())
+        val home = ScreenSnapshot("com.sec.android.app.launcher", "Home", emptyList(), 0L, width = 1080, height = 2400)
         val step1 = SkydivePlanner.planNextAgentStep(
             goal = "Open Clock and navigate to Stopwatch",
             history = emptyList(),
@@ -217,7 +217,7 @@ class PocketPilotV4Test {
             packageName = "com.whatsapp",
             appLabel = "WhatsApp",
             width = 1080,
-            height = 2400,
+            height = 2400, capturedAtMs = 0L,
             nodes = listOf(
                 node(1, "Aarav", clickable = false, region = "T", box = RectBox(40, 80, 300, 160)),
                 node(2, "Hello", editable = true, clickable = true, region = "B", box = RectBox(40, 2100, 800, 2240)),
@@ -261,14 +261,14 @@ class PocketPilotV4Test {
         assertEquals("https://pilot.example.com:8443", cfg.origin())
 
         val screen = calculatorScreen("")
-        val proto = VisualProtocol("Calculate 23 + 19", SkydiveMode.DO)
+        val proto = VisualProtocol("repeat that", SkydiveMode.DO)
         val frame = VisualFrame("AAAA", listOf(VisualLine("7", RectBox(40, 416, 240, 491))))
         val req = proto.request(
             screen = screen,
             frame = frame,
             previous = null,
             localChange = false,
-            contextTurns = listOf(GoalSession.TurnRecord("Open Calculator", "Calculator", "Opened Calculator")),
+            contextTurns = listOf(GoalSession.TurnRecord("Open Calculator", "Calculator", "Opened Calculator", screen.packageName)),
             allowedApps = listOf("Calculator", "Clock"),
         )
         assertTrue(req.has("capabilities"))
@@ -293,6 +293,6 @@ class PocketPilotV4Test {
 
         val back = SkydivePlanner.planLocal("piche jao", SkydiveMode.DO, screen)
         assertNotNull(back)
-        assertEquals("back", (back!!.steps.single() as SkydiveStep.UiSystem).action)
+        assertEquals("back", (back!!.steps.single() as SkydiveStep.UiSystem).systemAction)
     }
 }

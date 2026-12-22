@@ -368,7 +368,7 @@ class PilotService : Service() {
         val started = nowMs()
         val goal = memory.resolveMetaFollowUp(rawGoal, started) ?: rawGoal
         val prior = memory.context(goal, started)
-        val recentTurns = memory.recentTurnsForBackend(started)
+        val recentTurns = if (memory.context(rawGoal, started).isBlank()) emptyList() else memory.recentTurnsForBackend(started)
         val custom = visualConfig()
         var engine: VisualEngine? = null
         var queued: AgentDecision? = null
@@ -464,6 +464,10 @@ class PilotService : Service() {
                             overlay?.setStatus("Screen unavailable or app not allowed")
                             return
                         }
+                        if (goal != rawGoal && recentTurns.lastOrNull()?.packageName != screen.packageName) {
+                            overlay?.setStatus("Restate the task in this app")
+                            return
+                        }
                         overlay?.setStatus("Observing…")
                         visionUsed = true
                         val allowedAppNames = cachedApps.filter { it.component.packageName in custom.packages }.map { it.label }
@@ -513,7 +517,7 @@ class PilotService : Service() {
                         overlay?.setStatus(decision.summary)
                         return
                     }
-                    if (decision.source == "groq-fallback" || decision.source == "blocked") {
+                    if (decision.source == "local-hint" || decision.source == "groq-fallback" || decision.source == "blocked") {
                         overlay?.setStatus("No verified target. Stopped.")
                         return
                     }

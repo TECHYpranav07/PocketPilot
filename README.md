@@ -1,4 +1,4 @@
-# PocketPilot 4.0
+# PocketPilot 4.1
 
 PocketPilot is a native Kotlin and Jetpack Compose Android mobile agent paired with a zero-budget (`₹0`), provider-independent TypeScript/Node.js Visual Intelligence Backend. Speak or type a goal to open apps, navigate unfamiliar UIs, enter keypad expressions, or execute multi-step workflows with verified outcomes and explicit user confirmation.
 
@@ -22,13 +22,14 @@ PocketPilot is a native Kotlin and Jetpack Compose Android mobile agent paired w
 
 ## Quick Start
 
-### 1. Visual Intelligence Backend (Node.js 22+)
+### 1. Visual Intelligence Backend (Node.js 22.13+)
 
 ```sh
-npm install
-cp backend/.env.example backend/.env
+cd backend
+npm ci
+npm run build
 npm test
-npm run dev
+npm run start:local
 ```
 
 ### 2. Android Application (JDK 17 + Android SDK 36)

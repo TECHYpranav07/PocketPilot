@@ -10,7 +10,7 @@ const server = http.createServer(backend.app);
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 
-server.listen(config.port, "0.0.0.0", () => {
+server.listen(config.port, process.env.HOST ?? "127.0.0.1", () => {
   const providerInfo = backend.router.describeStatus();
   // Safe startup log: never prints API keys, secrets, or user content
   console.log(

@@ -584,11 +584,12 @@ private fun Preferences(
                 onClick = {
                     pairingBusy = true
                     uiScope.launch {
-                        VisualAuthClient.revokeDevice(context, endpoint.trim())
+                        val revoked = VisualAuthClient.revokeDevice(context, endpoint.trim()).isSuccess
                         pairedCreds = null
                         context.store().edit().putBoolean("visual_enabled", false).apply()
                         enabled = false
-                        pairingStatus = "Device unpaired and revoked."
+                        pairingStatus = if (revoked) "Device unpaired and revoked."
+                            else "Unpaired locally. Server revocation unconfirmed."
                         pairingBusy = false
                     }
                 },

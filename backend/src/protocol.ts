@@ -147,6 +147,7 @@ export interface StepResponse {
   version: 1;
   id: string;
   done: boolean;
+  succeeded?: boolean;
   verified?: boolean;
   summary?: string;
   step?: AgentStep;

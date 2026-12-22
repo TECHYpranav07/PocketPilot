@@ -105,7 +105,10 @@ class VisualProtocol(
             .put("jpeg",frame.jpeg)
             .put("capabilities", JSONArray(capabilities))
         if (contextTurns.isNotEmpty()) {
-            val safeTurns = contextTurns.takeLast(3).filterNot { privateText(it.goal) || privateText(it.outcome) }
+            val safeTurns = contextTurns.filter {
+                it.packageName.isNotBlank() && it.packageName == screen.packageName &&
+                    !privateText(it.goal) && !privateText(it.outcome) && !privateText(it.app)
+            }.takeLast(3)
             if (safeTurns.isNotEmpty()) {
                 payload.put(
                     "context_turns",
@@ -126,6 +129,9 @@ class VisualProtocol(
         pending = null
         val obj = JSONObject(raw)
         require(obj.getString("id") == expected && obj.get("version") == 1)
+        if (obj.has("succeeded") && obj.opt("succeeded") != true) {
+            return AgentDecision(true,"Task blocked or incomplete",null,false,"visual-stop")
+        }
         if (verifying) require(obj.opt("verified") == true)
         val summary = obj.optString("summary").take(180)
         if (obj.opt("done") == true) {

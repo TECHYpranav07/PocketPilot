@@ -16,6 +16,30 @@ class VisualProtocolTest {
         .put("id",req.getString("id")).put("done",false).put("step",JSONObject(step)).toString()
     private val click = """{"type":"click","node_id":7}"""
 
+    @Test fun noFrameTokenWithoutPairing() {
+        for (empty in listOf(null, "", " ")) {
+            assertThrows(IllegalArgumentException::class.java) { requireVisualToken(empty) }
+        }
+        assertEquals("fixture", requireVisualToken("fixture"))
+    }
+
+    @Test fun blockedResultDoesNotFinishAsSuccess() {
+        val request = plan()
+        val response = JSONObject().put("id",request.getString("id")).put("version",1)
+            .put("done",true).put("succeeded",false).put("summary","Blocked")
+        assertEquals("visual-stop",protocol.response(response.toString(),screen,false).source)
+    }
+
+    @Test fun contextualTurnsStayInTheirSourceApp() {
+        val memory = GoalSession()
+        memory.remember("seven","Calculator","Entered",1,screen.packageName)
+        memory.remember("unrelated","Notes","draft",2,"other.app")
+        val request = protocol.request(screen,frame,null,false,memory.recentTurnsForBackend(4))
+        val turns = request.getJSONArray("context_turns")
+        assertEquals(1,turns.length())
+        assertEquals("seven",turns.getJSONObject(0).getString("goal"))
+    }
+
     @Test fun scopedHttps() {
         assertTrue(config.allows(screen))
         for (bad in listOf("http://example.org","https://user@example.org","https://example.org/?token=x","file:///tmp")) {

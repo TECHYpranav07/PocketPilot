@@ -302,7 +302,7 @@ export class ProviderRouter {
         provider: out.providerName,
         tier: out.tier,
         inferenceMs: out.inferenceMs,
-        succeeded: !verifying || Boolean(verified),
+        succeeded: out.done && (!verifying || Boolean(verified)),
       };
     }
 

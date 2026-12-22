@@ -1,3 +1,7 @@
+# Protocol update in 4.1
+
+Android requires a paired access token before posting a frame and rechecks screen state after refresh. Context is limited to follow-ups and the current package. The backend returns succeeded=false for blocked or unsuccessful decisions even when done=true. A successful intermediate response indicates that a proposal is available. Upgrade both ends together because older servers can omit succeeded. Production disables /auth/bootstrap.
+
 # PocketPilot 4.0 | Visual backend protocol v1 (with 4.0 extensions)
 
 PocketPilot 4.0 ships a complete, zero-budget (`₹0`) reference Visual Intelligence Backend in `/backend` that implements protocol `version: 1` while remaining backward-compatible with PocketPilot 3.0 clients.
